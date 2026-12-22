@@ -4,6 +4,7 @@ from datetime import datetime
 from http import HTTPStatus
 from typing import Literal
 
+from django.db.models import F
 from django.http import HttpRequest
 from ninja import Field, FilterSchema, Path, Query, Schema
 from ninja.decorators import decorate_view
@@ -118,11 +119,16 @@ def get_release(
     release_id: str = Path(example="0.2.10"),
 ) -> ReleaseDetail | ReleaseError:
     """Get a specific release by organization, repository, and tag name."""
-    try:
-        return ReleaseModel.objects.get(
+    # Republished releases keep their tag, so several rows can match.
+    if (
+        release := ReleaseModel.objects.filter(
             repository__organization__login__iexact=organization_id,
             repository__name__iexact=repository_id,
             tag_name=release_id,
         )
-    except ReleaseModel.DoesNotExist:
-        return Response({"message": "Release not found"}, status=HTTPStatus.NOT_FOUND)
+        .order_by(F("published_at").desc(nulls_last=True), "-created_at")
+        .first()
+    ):
+        return release
+
+    return Response({"message": "Release not found"}, status=HTTPStatus.NOT_FOUND)

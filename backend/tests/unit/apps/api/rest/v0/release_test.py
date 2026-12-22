@@ -5,6 +5,7 @@ from unittest.mock import MagicMock
 
 import pytest
 from django.core.cache import cache
+from django.db.models import F
 from django.test import Client
 from ninja.responses import Response
 
@@ -14,7 +15,6 @@ from apps.api.rest.v0.release import (
     get_release,
     list_release,
 )
-from apps.github.models.release import Release as ReleaseModel
 
 
 class TestReleaseSchema:
@@ -144,7 +144,7 @@ class TestGetRelease:
         """Test getting a specific release successfully."""
         mock_release = MagicMock()
         mock_qs = MagicMock()
-        mock_qs.get.return_value = mock_release
+        mock_qs.filter.return_value.order_by.return_value.first.return_value = mock_release
         mocker.patch(
             "apps.api.rest.v0.release.ReleaseModel.objects",
             mock_qs,
@@ -154,16 +154,31 @@ class TestGetRelease:
         result = get_release(request, "OWASP", "Nest", "v1.0.0")
 
         assert result == mock_release
-        mock_qs.get.assert_called_once_with(
+        mock_qs.filter.assert_called_once_with(
             repository__organization__login__iexact="OWASP",
             repository__name__iexact="Nest",
             tag_name="v1.0.0",
         )
 
+    def test_get_release_prefers_latest_published(self, mocker):
+        """Test that the newest published release is picked when a tag has several."""
+        mock_qs = MagicMock()
+        mocker.patch(
+            "apps.api.rest.v0.release.ReleaseModel.objects",
+            mock_qs,
+        )
+
+        get_release(MagicMock(), "OWASP", "ASVS", "latest")
+
+        mock_qs.get.assert_not_called()
+        mock_qs.filter.return_value.order_by.assert_called_once_with(
+            F("published_at").desc(nulls_last=True), "-created_at"
+        )
+
     def test_get_release_not_found(self, mocker):
         """Test getting a non-existent release."""
         mock_qs = MagicMock()
-        mock_qs.get.side_effect = ReleaseModel.DoesNotExist
+        mock_qs.filter.return_value.order_by.return_value.first.return_value = None
         mocker.patch(
             "apps.api.rest.v0.release.ReleaseModel.objects",
             mock_qs,
@@ -187,7 +202,7 @@ class TestGetRelease:
         """Test getting a release passes slash and literal percent tags directly."""
         mock_release = MagicMock()
         mock_qs = MagicMock()
-        mock_qs.get.return_value = mock_release
+        mock_qs.filter.return_value.order_by.return_value.first.return_value = mock_release
         mocker.patch(
             "apps.api.rest.v0.release.ReleaseModel.objects",
             mock_qs,
@@ -197,7 +212,7 @@ class TestGetRelease:
         result = get_release(request, "golang", "tools", tag_name)
 
         assert result == mock_release
-        mock_qs.get.assert_called_once_with(
+        mock_qs.filter.assert_called_once_with(
             repository__organization__login__iexact="golang",
             repository__name__iexact="tools",
             tag_name=tag_name,
@@ -245,7 +260,7 @@ class TestReleaseRouteResolution:
             tag_name=expected_tag,
         )
         mock_qs = MagicMock()
-        mock_qs.get.return_value = release
+        mock_qs.filter.return_value.order_by.return_value.first.return_value = release
         mocker.patch(
             "apps.api.rest.auth.api_key.ApiKeyModel.authenticate",
             return_value=MagicMock(),
@@ -260,7 +275,7 @@ class TestReleaseRouteResolution:
 
         assert response.status_code == HTTPStatus.OK
         assert response.json()["tag_name"] == expected_tag
-        mock_qs.get.assert_called_once_with(
+        mock_qs.filter.assert_called_once_with(
             repository__organization__login__iexact=expected_org,
             repository__name__iexact=expected_repo,
             tag_name=expected_tag,
